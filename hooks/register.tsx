@@ -1,5 +1,5 @@
 import { atom, read, update } from 'claude-code'
-import type { EngineInterface, Register } from 'claude-code'
+import type { EngineInterface, MatchedEvent, Register } from 'claude-code'
 
 import type {
   MetroEntry,
@@ -14,6 +14,7 @@ import type {
 } from '../types'
 
 const PANE = 'mod-metro-menu'
+type PaneEvent = MatchedEvent<'ui.render', { component: 'Pane'; requestId: typeof PANE }>
 const TITLE = 'AURORA · FIELD JOURNAL'
 const ROTATE_MS = 30_000
 const SURVEY_MS = 120_000
@@ -50,6 +51,9 @@ const TABS: { id: MetroTab; label: string; hotkey: string }[] = [
   // 7-9 are QUICK LOAD's slot buttons, so SIGNAL takes 0.
   { id: 'signal', label: 'SIGNAL', hotkey: '0' },
 ]
+
+/** One width for every tab button: the longest label with the active tab's `▶ `. */
+const TAB_WIDTH = Math.max(...TABS.map(t => t.label.length)) + 2
 
 const QUOTES = [
   'Check your filter before you check your code.',
@@ -307,6 +311,393 @@ async function pick($: EngineInterface, id: MetroTab): Promise<void> {
   if (id === 'quests' || id === 'quickload') void survey($).catch(() => undefined)
 }
 
+// `cards` lays the tabs out as fixed-width cards; an engine that refuses a card
+// in a Button (Claude Code before 2.1.345) gets the plain buttons from the .catch.
+async function drawPane($: EngineInterface, e: PaneEvent, cards: boolean) {
+  const { Box, Text, Button } = $.ui.resolve(e)
+  const columns = e.props.bodyColumns ?? e.viewport?.columns ?? 60
+  const rows = e.viewport?.rows ?? 30
+  const gauge = Math.max(10, Math.min(30, columns - 26))
+  const active = await read($, tab)
+  const info = await read($, intel)
+  const isAuto = await read($, auto)
+  const now = info?.at ?? 0
+
+  const rule = <Text color={RUST}>{'─'.repeat(Math.max(10, columns - 2))}</Text>
+
+  const field = (label: string, value: string, color = BONE) => (
+    <Box flexDirection="row">
+      <Box width={12}>
+        <Text color={ASH}>{label}</Text>
+      </Box>
+      <Text color={color} wrap="truncate-start">
+        {value}
+      </Text>
+    </Box>
+  )
+
+  const header = (
+    <Box flexDirection="column">
+      <Text color={BRASS} bold>
+        {'M E T R O   ·   E X O D U S'}
+      </Text>
+      <Text color={ASH} italic>
+        {'   Spartan Order · Aurora locomotive · field journal'}
+      </Text>
+    </Box>
+  )
+
+  // Two rows of tabs, so the menu stays narrow when the pane sits beside the chat.
+  // Each tab is a card of one fixed width, so the buttons line up in columns
+  // whatever their label; the rows and the buttons keep a little space apart.
+  const half = Math.ceil(TABS.length / 2)
+  const tabs = (
+    <Box flexDirection="column" gap="sm">
+      {[TABS.slice(0, half), TABS.slice(half)].map((row, r) => (
+        <Box key={`tabs-${r}`} flexDirection="row" flexWrap="wrap" gap="sm">
+          {row.map(t => {
+            const label = t.id === active ? `▶ ${t.label}` : t.label
+            return (
+              <Button
+                key={`tab-${t.id}`}
+                label={label}
+                hotkey={t.hotkey}
+                variant={t.id === active ? 'primary' : 'secondary'}
+                onPress={() => pick($, t.id)}
+              >
+                {cards ? (
+                  <Box width={TAB_WIDTH} justifyContent="center">
+                    <Text>{label}</Text>
+                  </Box>
+                ) : (
+                  label
+                )}
+              </Button>
+            )
+          })}
+        </Box>
+      ))}
+    </Box>
+  )
+
+  let body
+  if (active === 'aurora') {
+    const turn = await read($, lastTurn)
+    const used = info?.contextPercent ?? null
+    const filter = used === null ? null : Math.max(0, 100 - used)
+    const filterColor = filter === null ? ASH : filter > 50 ? MOSS : filter > 20 ? BRASS : BLOOD
+    const mgr = info?.usd ?? null
+    body = (
+      <Box flexDirection="column">
+        <Text color={BRASS} bold>
+          {'◆ RANGER STATUS'}
+        </Text>
+        {field('RANGER', info?.model ?? 'scouting…')}
+        {field('ROUTE', info?.branch ?? '—', BRASS)}
+        {field('STATION', info?.cwd ?? '—')}
+        {field('DAYS', info ? `${info.turns} prompts this session` : '—')}
+        {field('LAST RAID', turn ? `${turn.seconds}s · ${turn.tools} tool calls` : 'no raids yet')}
+        <Text> </Text>
+        <Text color={BRASS} bold>
+          {'◆ GAS MASK FILTER'}
+        </Text>
+        <Box flexDirection="row">
+          <Text color={filterColor}>{bar(filter ?? 0, gauge)}</Text>
+          <Text color={filterColor} bold>
+            {filter === null ? '  ??%' : `  ${filter}% left`}
+          </Text>
+        </Box>
+        <Text color={ASH}>
+          {info?.contextTokens != null
+            ? `${Math.round(info.contextTokens / 1000)}k of ${Math.round(info.contextWindow / 1000)}k tokens breathed`
+            : 'no reading yet'}
+        </Text>
+        {filter !== null && filter <= 20 && (
+          <Text color={BLOOD} bold>
+            {'⚠ FILTER CRITICAL — rest at camp soon'}
+          </Text>
+        )}
+        <Text> </Text>
+        <Text color={BRASS} bold>
+          {'◆ MILITARY-GRADE ROUNDS'}
+        </Text>
+        {field('SPENT', mgr === null ? '—' : `$${mgr.toFixed(2)}  ≈  ${Math.round(mgr * 100)} MGR`, BRASS)}
+        {field('BUILD', info?.version ?? '—', ASH)}
+      </Box>
+    )
+  } else if (active === 'journal') {
+    const list = await read($, journal)
+    const room = Math.max(3, rows - 16)
+    body = (
+      <Box flexDirection="column">
+        <Text color={BRASS} bold>
+          {`◆ JOURNAL — ${list.length} entries`}
+        </Text>
+        {list.length === 0 && (
+          <Text color={ASH} italic>
+            {'The pages are empty. Nothing has happened… yet.'}
+          </Text>
+        )}
+        {list
+          .slice(-room)
+          .reverse()
+          .map(entry => (
+            <Box key={`j-${entry.id}`} flexDirection="row">
+              <Text color={entry.state === 'fail' ? BLOOD : entry.state === 'run' ? BRASS : MOSS}>
+                {entry.state === 'fail' ? '✗ ' : entry.state === 'run' ? '◌ ' : '✓ '}
+              </Text>
+              <Box width={14}>
+                <Text color={BONE} bold wrap="truncate">
+                  {entry.tool.replace(/^mcp__/, '')}
+                </Text>
+              </Box>
+              <Text color={ASH} wrap="truncate">
+                {entry.detail}
+              </Text>
+            </Box>
+          ))}
+      </Box>
+    )
+  } else if (active === 'inventory') {
+    const list = await read($, inventory)
+    const room = Math.max(3, rows - 16)
+    body = (
+      <Box flexDirection="column">
+        <Text color={BRASS} bold>
+          {`◆ INVENTORY — ${list.length} files scavenged`}
+        </Text>
+        {list.length === 0 && (
+          <Text color={ASH} italic>
+            {'Backpack empty. No files written or edited yet.'}
+          </Text>
+        )}
+        {list.slice(0, room).map(path => (
+          <Box key={`i-${path}`} flexDirection="row">
+            <Text color={BRASS}>{'▪ '}</Text>
+            <Box width={28}>
+              <Text color={BONE} bold wrap="truncate">
+                {baseName(path)}
+              </Text>
+            </Box>
+            <Text color={ASH} wrap="truncate-start">
+              {path}
+            </Text>
+          </Box>
+        ))}
+      </Box>
+    )
+  } else if (active === 'radio') {
+    const limits = info?.limits ?? []
+    const radioGauge = gauge
+    body = (
+      <Box flexDirection="column">
+        <Text color={BRASS} bold>
+          {'◆ RADIO · DOSIMETER'}
+        </Text>
+        <Box flexDirection="row">
+          <Box flexDirection="column" flexGrow={1}>
+            {limits.length === 0 && (
+              <Text color={ASH} italic>
+                {'…kssshhh… static. No signal yet.'}
+              </Text>
+            )}
+            {limits.map(l => {
+              const color = l.percentUsed >= 80 ? BLOOD : l.percentUsed >= 50 ? BRASS : MOSS
+              return (
+                <Box key={`r-${l.kind}`} flexDirection="column" marginBottom={1}>
+                  <Text color={BONE} bold>
+                    {l.kind.replace(/_/g, ' ').toUpperCase()}
+                  </Text>
+                  <Box flexDirection="row">
+                    <Text color={color}>{bar(l.percentUsed, radioGauge)}</Text>
+                    <Text color={color} bold>{`  ${Math.round(l.percentUsed)}% rad`}</Text>
+                  </Box>
+                  {l.resetsAt !== null && (
+                    <Text color={ASH} wrap="truncate">
+                      {`decays at ${l.resetsAt}`}
+                    </Text>
+                  )}
+                </Box>
+              )
+            })}
+          </Box>
+        </Box>
+      </Box>
+    )
+  } else if (active === 'quests') {
+    const list = await read($, quests)
+    body = (
+      <Box flexDirection="column">
+        <Text color={BRASS} bold>
+          {`◆ QUESTS — ${list.length} active expeditions`}
+        </Text>
+        {list.length === 0 && (
+          <Text color={ASH} italic>
+            {'No orders from Miller yet. Scouting the map…'}
+          </Text>
+        )}
+        {list.map(q => (
+          <Box key={`q-${q.dir}`} flexDirection="column">
+            <Box flexDirection="row">
+              <Text color={q.isHere ? BRASS : MOSS}>{q.isHere ? '▶ ' : '◇ '}</Text>
+              <Box width={30}>
+                <Text color={q.isHere ? BRASS : BONE} bold wrap="truncate">
+                  {q.name}
+                </Text>
+              </Box>
+              <Text color={ASH}>{`${q.sessions} sessions · ${ago(now, q.lastAt)}${q.isHere ? ' · YOU ARE HERE' : ''}`}</Text>
+            </Box>
+            <Text color={ASH} wrap="truncate-start">
+              {`   ${q.path}`}
+            </Text>
+          </Box>
+        ))}
+      </Box>
+    )
+  } else if (active === 'signal') {
+    const trace = await read($, net)
+    const scan = await read($, netScan)
+    const nowMs = await $.clock.now()
+    const isStale = trace !== null && nowMs - trace.measuredAt > NET_STALE_MS
+    const egress = trace?.egress ?? null
+    const edge = trace?.apiEdge ?? null
+    const errors = Array.isArray(trace?.errors) ? trace.errors : []
+    body = (
+      <Box flexDirection="column">
+        <Text color={BRASS} bold>
+          {'◆ SIGNAL TRACE'}
+        </Text>
+        {trace === null && (
+          <Text color={ASH} italic wrap="wrap">
+            {scan === 'scanning'
+              ? '…kssshhh… tuning the receiver, tracing the signal…'
+              : 'No trace yet. Press N to scan, or run scripts/metro-netscan.ps1 before launch.'}
+          </Text>
+        )}
+        {trace !== null && (
+          <Box flexDirection="column">
+            {field('YOUR EXIT', egress ? egress.ip : 'no fix', BRASS)}
+            {egress && field('LOCATION', placeOf(egress))}
+            {egress && field('NETWORK', egress.org || 'unknown', ASH)}
+            <Text> </Text>
+            {field('API EDGE', edge ? `${edge.host ?? 'api'} → ${edge.ip}` : 'no fix', BRASS)}
+            {edge && field('LOCATION', `${placeOf(edge)}${edge.anycast ? ' · anycast, nominal' : ''}`)}
+            {edge && field('NETWORK', edge.org || 'unknown', ASH)}
+            <Text> </Text>
+            {field('PROCESSING', trace.processing || 'not disclosed by Anthropic', ASH)}
+            {field('MEASURED', `${ago(nowMs, trace.measuredAt)}${isStale ? ' · stale' : ''}`, isStale ? BLOOD : ASH)}
+            {errors.slice(0, 2).map((message, i) => (
+              <Text key={`net-err-${i}`} color={BLOOD} wrap="truncate">
+                {`⚠ ${message}`}
+              </Text>
+            ))}
+          </Box>
+        )}
+        <Text> </Text>
+        <Text color={ASH} italic wrap="wrap">
+          {'YOUR EXIT is where your traffic leaves your network (ISP, office, VPN). API EDGE is the front door your client connects to, not the datacenter that runs the model: Anthropic does not disclose where a session is processed.'}
+        </Text>
+        {scan === 'failed' && (
+          <Text color={BLOOD} bold wrap="wrap">
+            {'⚠ Scan failed. Run scripts/metro-netscan.ps1 by hand to see why.'}
+          </Text>
+        )}
+        <Box flexDirection="row" gap={1}>
+          <Button
+            key="scan"
+            label={scan === 'scanning' ? 'SCANNING…' : 'SCAN SIGNAL'}
+            hotkey="n"
+            onPress={() => scanNet($)}
+          />
+        </Box>
+      </Box>
+    )
+  } else {
+    const list = await read($, saves)
+    body = (
+      <Box flexDirection="column">
+        <Text color={BRASS} bold>
+          {'◆ QUICK LOAD — last saves'}
+        </Text>
+        {list.length === 0 && (
+          <Text color={ASH} italic>
+            {'No save games found. Every journey starts somewhere.'}
+          </Text>
+        )}
+        {list.map((s, i) => (
+          <Box key={`s-${s.id}`} flexDirection="column">
+            <Box flexDirection="row">
+              <Text color={BRASS} bold>{`SLOT ${i + 1}  `}</Text>
+              <Text color={BONE} bold wrap="truncate">
+                {s.title}
+              </Text>
+            </Box>
+            <Text color={ASH} wrap="truncate-start">
+              {`        ${s.isHere ? 'this station' : baseName(s.path)} · ${ago(now, s.lastAt)}`}
+            </Text>
+            <Box flexDirection="row" gap={1}>
+              <Text>{'       '}</Text>
+              {s.isHere ? (
+                <Button
+                  key={`load-${s.id}`}
+                  label="LOAD"
+                  hotkey={String(7 + i)}
+                  onPress={async () => {
+                    try {
+                      const done = await $.session.load({ id: s.id })
+                      if (done.skip !== undefined) $.ui.toast(`Load refused: ${done.skip}`)
+                    } catch (error) {
+                      $.ui.toast(`Load failed: ${error instanceof Error ? error.message : String(error)}`)
+                    }
+                  }}
+                />
+              ) : (
+                <Button
+                  key={`copy-${s.id}`}
+                  label="COPY RESUME CMD"
+                  hotkey={String(7 + i)}
+                  onPress={async press => {
+                    const text = `cd "${s.path}"; claude --resume ${s.id}`
+                    const copied = await $.ui.copy({ text, surface: press.surface })
+                    $.ui.toast(copied.isCopied ? 'Resume command copied. Head to the station.' : text)
+                  }}
+                />
+              )}
+            </Box>
+          </Box>
+        ))}
+      </Box>
+    )
+  }
+
+  const quoteText = QUOTES[(await read($, quote)) % QUOTES.length]
+
+  return (
+    <Box flexDirection="column" borderStyle="double" borderColor={RUST} paddingX={1}>
+      {header}
+      {rule}
+      {tabs}
+      {rule}
+      {body}
+      {rule}
+      <Box flexDirection="row" flexWrap="wrap" gap={1}>
+        <Button key="refresh" label="REFRESH" hotkey="r" onPress={() => Promise.all([scout($), survey($), loadNet($)])} />
+        <Button key="camp" label="REST AT CAMP" hotkey="c" onPress={() => void $.session.compact()} />
+        <Button
+          key="auto"
+          label={isAuto ? 'AUTO ⟳ ON' : 'AUTO ⟳ OFF'}
+          hotkey="a"
+          variant={isAuto ? 'primary' : 'secondary'}
+          onPress={() => update($, auto, v => !v)}
+        />
+      </Box>
+      <Text color={ASH} italic wrap="wrap">
+        {`“${quoteText}”`}
+      </Text>
+    </Box>
+  )
+}
+
 export const register: Register = on => {
   let startedAt = 0
   let tools = 0
@@ -387,375 +778,7 @@ export const register: Register = on => {
     return next(e)
   })
 
-  on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
-    const { Box, Text, Button } = $.ui.resolve(e)
-    const columns = e.props.bodyColumns ?? e.viewport?.columns ?? 60
-    const rows = e.viewport?.rows ?? 30
-    const gauge = Math.max(10, Math.min(30, columns - 26))
-    const active = await read($, tab)
-    const info = await read($, intel)
-    const isAuto = await read($, auto)
-    const now = info?.at ?? 0
-
-    const rule = <Text color={RUST}>{'─'.repeat(Math.max(10, columns - 2))}</Text>
-
-    const field = (label: string, value: string, color = BONE) => (
-      <Box flexDirection="row">
-        <Box width={12}>
-          <Text color={ASH}>{label}</Text>
-        </Box>
-        <Text color={color} wrap="truncate-start">
-          {value}
-        </Text>
-      </Box>
-    )
-
-    const header = (
-      <Box flexDirection="column">
-        <Text color={BRASS} bold>
-          {'M E T R O   ·   E X O D U S'}
-        </Text>
-        <Text color={ASH} italic>
-          {'   Spartan Order · Aurora locomotive · field journal'}
-        </Text>
-      </Box>
-    )
-
-    // Two rows of tabs, so the menu stays narrow when the pane sits beside the chat.
-    const half = Math.ceil(TABS.length / 2)
-    const tabs = (
-      <Box flexDirection="column">
-        {[TABS.slice(0, half), TABS.slice(half)].map((row, r) => (
-          <Box key={`tabs-${r}`} flexDirection="row" flexWrap="wrap" gap={1}>
-            {row.map(t => (
-              <Button
-                key={`tab-${t.id}`}
-                label={t.id === active ? `▶ ${t.label}` : t.label}
-                hotkey={t.hotkey}
-                variant={t.id === active ? 'primary' : 'secondary'}
-                onPress={() => pick($, t.id)}
-              />
-            ))}
-          </Box>
-        ))}
-      </Box>
-    )
-
-    let body
-    if (active === 'aurora') {
-      const turn = await read($, lastTurn)
-      const used = info?.contextPercent ?? null
-      const filter = used === null ? null : Math.max(0, 100 - used)
-      const filterColor = filter === null ? ASH : filter > 50 ? MOSS : filter > 20 ? BRASS : BLOOD
-      const mgr = info?.usd ?? null
-      body = (
-        <Box flexDirection="column">
-          <Text color={BRASS} bold>
-            {'◆ RANGER STATUS'}
-          </Text>
-          {field('RANGER', info?.model ?? 'scouting…')}
-          {field('ROUTE', info?.branch ?? '—', BRASS)}
-          {field('STATION', info?.cwd ?? '—')}
-          {field('DAYS', info ? `${info.turns} prompts this session` : '—')}
-          {field('LAST RAID', turn ? `${turn.seconds}s · ${turn.tools} tool calls` : 'no raids yet')}
-          <Text> </Text>
-          <Text color={BRASS} bold>
-            {'◆ GAS MASK FILTER'}
-          </Text>
-          <Box flexDirection="row">
-            <Text color={filterColor}>{bar(filter ?? 0, gauge)}</Text>
-            <Text color={filterColor} bold>
-              {filter === null ? '  ??%' : `  ${filter}% left`}
-            </Text>
-          </Box>
-          <Text color={ASH}>
-            {info?.contextTokens != null
-              ? `${Math.round(info.contextTokens / 1000)}k of ${Math.round(info.contextWindow / 1000)}k tokens breathed`
-              : 'no reading yet'}
-          </Text>
-          {filter !== null && filter <= 20 && (
-            <Text color={BLOOD} bold>
-              {'⚠ FILTER CRITICAL — rest at camp soon'}
-            </Text>
-          )}
-          <Text> </Text>
-          <Text color={BRASS} bold>
-            {'◆ MILITARY-GRADE ROUNDS'}
-          </Text>
-          {field('SPENT', mgr === null ? '—' : `$${mgr.toFixed(2)}  ≈  ${Math.round(mgr * 100)} MGR`, BRASS)}
-          {field('BUILD', info?.version ?? '—', ASH)}
-        </Box>
-      )
-    } else if (active === 'journal') {
-      const list = await read($, journal)
-      const room = Math.max(3, rows - 16)
-      body = (
-        <Box flexDirection="column">
-          <Text color={BRASS} bold>
-            {`◆ JOURNAL — ${list.length} entries`}
-          </Text>
-          {list.length === 0 && (
-            <Text color={ASH} italic>
-              {'The pages are empty. Nothing has happened… yet.'}
-            </Text>
-          )}
-          {list
-            .slice(-room)
-            .reverse()
-            .map(entry => (
-              <Box key={`j-${entry.id}`} flexDirection="row">
-                <Text color={entry.state === 'fail' ? BLOOD : entry.state === 'run' ? BRASS : MOSS}>
-                  {entry.state === 'fail' ? '✗ ' : entry.state === 'run' ? '◌ ' : '✓ '}
-                </Text>
-                <Box width={14}>
-                  <Text color={BONE} bold wrap="truncate">
-                    {entry.tool.replace(/^mcp__/, '')}
-                  </Text>
-                </Box>
-                <Text color={ASH} wrap="truncate">
-                  {entry.detail}
-                </Text>
-              </Box>
-            ))}
-        </Box>
-      )
-    } else if (active === 'inventory') {
-      const list = await read($, inventory)
-      const room = Math.max(3, rows - 16)
-      body = (
-        <Box flexDirection="column">
-          <Text color={BRASS} bold>
-            {`◆ INVENTORY — ${list.length} files scavenged`}
-          </Text>
-          {list.length === 0 && (
-            <Text color={ASH} italic>
-              {'Backpack empty. No files written or edited yet.'}
-            </Text>
-          )}
-          {list.slice(0, room).map(path => (
-            <Box key={`i-${path}`} flexDirection="row">
-              <Text color={BRASS}>{'▪ '}</Text>
-              <Box width={28}>
-                <Text color={BONE} bold wrap="truncate">
-                  {baseName(path)}
-                </Text>
-              </Box>
-              <Text color={ASH} wrap="truncate-start">
-                {path}
-              </Text>
-            </Box>
-          ))}
-        </Box>
-      )
-    } else if (active === 'radio') {
-      const limits = info?.limits ?? []
-      const radioGauge = gauge
-      body = (
-        <Box flexDirection="column">
-          <Text color={BRASS} bold>
-            {'◆ RADIO · DOSIMETER'}
-          </Text>
-          <Box flexDirection="row">
-            <Box flexDirection="column" flexGrow={1}>
-              {limits.length === 0 && (
-                <Text color={ASH} italic>
-                  {'…kssshhh… static. No signal yet.'}
-                </Text>
-              )}
-              {limits.map(l => {
-                const color = l.percentUsed >= 80 ? BLOOD : l.percentUsed >= 50 ? BRASS : MOSS
-                return (
-                  <Box key={`r-${l.kind}`} flexDirection="column" marginBottom={1}>
-                    <Text color={BONE} bold>
-                      {l.kind.replace(/_/g, ' ').toUpperCase()}
-                    </Text>
-                    <Box flexDirection="row">
-                      <Text color={color}>{bar(l.percentUsed, radioGauge)}</Text>
-                      <Text color={color} bold>{`  ${Math.round(l.percentUsed)}% rad`}</Text>
-                    </Box>
-                    {l.resetsAt !== null && (
-                      <Text color={ASH} wrap="truncate">
-                        {`decays at ${l.resetsAt}`}
-                      </Text>
-                    )}
-                  </Box>
-                )
-              })}
-            </Box>
-          </Box>
-        </Box>
-      )
-    } else if (active === 'quests') {
-      const list = await read($, quests)
-      body = (
-        <Box flexDirection="column">
-          <Text color={BRASS} bold>
-            {`◆ QUESTS — ${list.length} active expeditions`}
-          </Text>
-          {list.length === 0 && (
-            <Text color={ASH} italic>
-              {'No orders from Miller yet. Scouting the map…'}
-            </Text>
-          )}
-          {list.map(q => (
-            <Box key={`q-${q.dir}`} flexDirection="column">
-              <Box flexDirection="row">
-                <Text color={q.isHere ? BRASS : MOSS}>{q.isHere ? '▶ ' : '◇ '}</Text>
-                <Box width={30}>
-                  <Text color={q.isHere ? BRASS : BONE} bold wrap="truncate">
-                    {q.name}
-                  </Text>
-                </Box>
-                <Text color={ASH}>{`${q.sessions} sessions · ${ago(now, q.lastAt)}${q.isHere ? ' · YOU ARE HERE' : ''}`}</Text>
-              </Box>
-              <Text color={ASH} wrap="truncate-start">
-                {`   ${q.path}`}
-              </Text>
-            </Box>
-          ))}
-        </Box>
-      )
-    } else if (active === 'signal') {
-      const trace = await read($, net)
-      const scan = await read($, netScan)
-      const nowMs = await $.clock.now()
-      const isStale = trace !== null && nowMs - trace.measuredAt > NET_STALE_MS
-      const egress = trace?.egress ?? null
-      const edge = trace?.apiEdge ?? null
-      const errors = Array.isArray(trace?.errors) ? trace.errors : []
-      body = (
-        <Box flexDirection="column">
-          <Text color={BRASS} bold>
-            {'◆ SIGNAL TRACE'}
-          </Text>
-          {trace === null && (
-            <Text color={ASH} italic wrap="wrap">
-              {scan === 'scanning'
-                ? '…kssshhh… tuning the receiver, tracing the signal…'
-                : 'No trace yet. Press N to scan, or run scripts/metro-netscan.ps1 before launch.'}
-            </Text>
-          )}
-          {trace !== null && (
-            <Box flexDirection="column">
-              {field('YOUR EXIT', egress ? egress.ip : 'no fix', BRASS)}
-              {egress && field('LOCATION', placeOf(egress))}
-              {egress && field('NETWORK', egress.org || 'unknown', ASH)}
-              <Text> </Text>
-              {field('API EDGE', edge ? `${edge.host ?? 'api'} → ${edge.ip}` : 'no fix', BRASS)}
-              {edge && field('LOCATION', `${placeOf(edge)}${edge.anycast ? ' · anycast, nominal' : ''}`)}
-              {edge && field('NETWORK', edge.org || 'unknown', ASH)}
-              <Text> </Text>
-              {field('PROCESSING', trace.processing || 'not disclosed by Anthropic', ASH)}
-              {field('MEASURED', `${ago(nowMs, trace.measuredAt)}${isStale ? ' · stale' : ''}`, isStale ? BLOOD : ASH)}
-              {errors.slice(0, 2).map((message, i) => (
-                <Text key={`net-err-${i}`} color={BLOOD} wrap="truncate">
-                  {`⚠ ${message}`}
-                </Text>
-              ))}
-            </Box>
-          )}
-          <Text> </Text>
-          <Text color={ASH} italic wrap="wrap">
-            {'YOUR EXIT is where your traffic leaves your network (ISP, office, VPN). API EDGE is the front door your client connects to, not the datacenter that runs the model: Anthropic does not disclose where a session is processed.'}
-          </Text>
-          {scan === 'failed' && (
-            <Text color={BLOOD} bold wrap="wrap">
-              {'⚠ Scan failed. Run scripts/metro-netscan.ps1 by hand to see why.'}
-            </Text>
-          )}
-          <Box flexDirection="row" gap={1}>
-            <Button
-              key="scan"
-              label={scan === 'scanning' ? 'SCANNING…' : 'SCAN SIGNAL'}
-              hotkey="n"
-              onPress={() => scanNet($)}
-            />
-          </Box>
-        </Box>
-      )
-    } else {
-      const list = await read($, saves)
-      body = (
-        <Box flexDirection="column">
-          <Text color={BRASS} bold>
-            {'◆ QUICK LOAD — last saves'}
-          </Text>
-          {list.length === 0 && (
-            <Text color={ASH} italic>
-              {'No save games found. Every journey starts somewhere.'}
-            </Text>
-          )}
-          {list.map((s, i) => (
-            <Box key={`s-${s.id}`} flexDirection="column">
-              <Box flexDirection="row">
-                <Text color={BRASS} bold>{`SLOT ${i + 1}  `}</Text>
-                <Text color={BONE} bold wrap="truncate">
-                  {s.title}
-                </Text>
-              </Box>
-              <Text color={ASH} wrap="truncate-start">
-                {`        ${s.isHere ? 'this station' : baseName(s.path)} · ${ago(now, s.lastAt)}`}
-              </Text>
-              <Box flexDirection="row" gap={1}>
-                <Text>{'       '}</Text>
-                {s.isHere ? (
-                  <Button
-                    key={`load-${s.id}`}
-                    label="LOAD"
-                    hotkey={String(7 + i)}
-                    onPress={async () => {
-                      try {
-                        const done = await $.session.load({ id: s.id })
-                        if (done.skip !== undefined) $.ui.toast(`Load refused: ${done.skip}`)
-                      } catch (error) {
-                        $.ui.toast(`Load failed: ${error instanceof Error ? error.message : String(error)}`)
-                      }
-                    }}
-                  />
-                ) : (
-                  <Button
-                    key={`copy-${s.id}`}
-                    label="COPY RESUME CMD"
-                    hotkey={String(7 + i)}
-                    onPress={async press => {
-                      const text = `cd "${s.path}"; claude --resume ${s.id}`
-                      const copied = await $.ui.copy({ text, surface: press.surface })
-                      $.ui.toast(copied.isCopied ? 'Resume command copied. Head to the station.' : text)
-                    }}
-                  />
-                )}
-              </Box>
-            </Box>
-          ))}
-        </Box>
-      )
-    }
-
-    const quoteText = QUOTES[(await read($, quote)) % QUOTES.length]
-
-    return (
-      <Box flexDirection="column" borderStyle="double" borderColor={RUST} paddingX={1}>
-        {header}
-        {rule}
-        {tabs}
-        {rule}
-        {body}
-        {rule}
-        <Box flexDirection="row" flexWrap="wrap" gap={1}>
-          <Button key="refresh" label="REFRESH" hotkey="r" onPress={() => Promise.all([scout($), survey($), loadNet($)])} />
-          <Button key="camp" label="REST AT CAMP" hotkey="c" onPress={() => void $.session.compact()} />
-          <Button
-            key="auto"
-            label={isAuto ? 'AUTO ⟳ ON' : 'AUTO ⟳ OFF'}
-            hotkey="a"
-            variant={isAuto ? 'primary' : 'secondary'}
-            onPress={() => update($, auto, v => !v)}
-          />
-        </Box>
-        <Text color={ASH} italic wrap="wrap">
-          {`“${quoteText}”`}
-        </Text>
-      </Box>
-    )
-  })
+  on('ui.render', { component: 'Pane', requestId: PANE }, ($, e) => drawPane($, e, true)).catch(($, e) =>
+    drawPane($, e, false),
+  )
 }
