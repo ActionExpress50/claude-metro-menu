@@ -90,6 +90,7 @@ claude --plugin-dir .          # a session with this copy loaded, without instal
 
 ## Changes
 
+- **0.4.2**: tabs in one row at normal button height, wrapping to the next line when they do not fit; the divider lines are clipped instead of wrapping into a second line.
 - **0.4.1**: tabs line up as fixed-width cards.
 
 - **0.4.0**: SIGNAL tab (`0`): your network exit and the Claude API edge, from `scripts/metro-netscan.ps1`; the processing location is shown as not disclosed.

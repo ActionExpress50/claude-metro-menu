@@ -52,9 +52,6 @@ const TABS: { id: MetroTab; label: string; hotkey: string }[] = [
   { id: 'signal', label: 'SIGNAL', hotkey: '0' },
 ]
 
-/** One width for every tab button: the longest label with the active tab's `▶ `. */
-const TAB_WIDTH = Math.max(...TABS.map(t => t.label.length)) + 2
-
 const QUOTES = [
   'Check your filter before you check your code.',
   'The tunnels are quiet. Too quiet. Run the plan.',
@@ -311,9 +308,7 @@ async function pick($: EngineInterface, id: MetroTab): Promise<void> {
   if (id === 'quests' || id === 'quickload') void survey($).catch(() => undefined)
 }
 
-// `cards` lays the tabs out as fixed-width cards; an engine that refuses a card
-// in a Button (Claude Code before 2.1.345) gets the plain buttons from the .catch.
-async function drawPane($: EngineInterface, e: PaneEvent, cards: boolean) {
+async function drawPane($: EngineInterface, e: PaneEvent) {
   const { Box, Text, Button } = $.ui.resolve(e)
   const columns = e.props.bodyColumns ?? e.viewport?.columns ?? 60
   const rows = e.viewport?.rows ?? 30
@@ -323,7 +318,13 @@ async function drawPane($: EngineInterface, e: PaneEvent, cards: boolean) {
   const isAuto = await read($, auto)
   const now = info?.at ?? 0
 
-  const rule = <Text color={RUST}>{'─'.repeat(Math.max(10, columns - 2))}</Text>
+  // Clipped, not wrapped and without an ellipsis: a desktop's line glyph is wider than a cell, and a wrapped
+  // rule shows as a full line with a short second one under it.
+  const rule = (
+    <Text color={RUST} wrap="clip">
+      {'─'.repeat(Math.max(10, columns - 2))}
+    </Text>
+  )
 
   const field = (label: string, value: string, color = BONE) => (
     <Box flexDirection="row">
@@ -347,35 +348,19 @@ async function drawPane($: EngineInterface, e: PaneEvent, cards: boolean) {
     </Box>
   )
 
-  // Two rows of tabs, so the menu stays narrow when the pane sits beside the chat.
-  // Each tab is a card of one fixed width, so the buttons line up in columns
-  // whatever their label; the rows and the buttons keep a little space apart.
-  const half = Math.ceil(TABS.length / 2)
+  // One row of tabs at their own width; what does not fit wraps to the next line,
+  // a small gap apart. The Button holds only its label: a Box inside would make
+  // it a card, which a desktop draws taller and wraps inside.
   const tabs = (
-    <Box flexDirection="column" gap="sm">
-      {[TABS.slice(0, half), TABS.slice(half)].map((row, r) => (
-        <Box key={`tabs-${r}`} flexDirection="row" flexWrap="wrap" gap="sm">
-          {row.map(t => {
-            const label = t.id === active ? `▶ ${t.label}` : t.label
-            return (
-              <Button
-                key={`tab-${t.id}`}
-                label={label}
-                hotkey={t.hotkey}
-                variant={t.id === active ? 'primary' : 'secondary'}
-                onPress={() => pick($, t.id)}
-              >
-                {cards ? (
-                  <Box width={TAB_WIDTH} justifyContent="center">
-                    <Text>{label}</Text>
-                  </Box>
-                ) : (
-                  label
-                )}
-              </Button>
-            )
-          })}
-        </Box>
+    <Box flexDirection="row" flexWrap="wrap" columnGap="sm" rowGap="xs">
+      {TABS.map(t => (
+        <Button
+          key={`tab-${t.id}`}
+          label={t.id === active ? `▶ ${t.label}` : t.label}
+          hotkey={t.hotkey}
+          variant={t.id === active ? 'primary' : 'secondary'}
+          onPress={() => pick($, t.id)}
+        />
       ))}
     </Box>
   )
@@ -778,7 +763,5 @@ export const register: Register = on => {
     return next(e)
   })
 
-  on('ui.render', { component: 'Pane', requestId: PANE }, ($, e) => drawPane($, e, true)).catch(($, e) =>
-    drawPane($, e, false),
-  )
+  on('ui.render', { component: 'Pane', requestId: PANE }, ($, e) => drawPane($, e))
 }
