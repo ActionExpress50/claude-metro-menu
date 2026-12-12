@@ -90,6 +90,8 @@ claude --plugin-dir .          # a session with this copy loaded, without instal
 
 ## Changes
 
+- **0.4.1**: tabs line up as fixed-width cards.
+
 - **0.4.0**: SIGNAL tab (`0`): your network exit and the Claude API edge, from `scripts/metro-netscan.ps1`; the processing location is shown as not disclosed.
 
 - **0.3.1**: README corrected: install from the organization library only (the local marketplace instructions did not apply to the library copy), auto-open widths, removal.
