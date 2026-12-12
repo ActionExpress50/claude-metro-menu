@@ -1,0 +1,12 @@
+{
+  "name": "mod-metro-menu",
+  "owner": { "name": "ActionExpress50" },
+  "metadata": { "description": "Metro Exodus-style field journal pane for Claude Code" },
+  "plugins": [
+    {
+      "name": "mod-metro-menu",
+      "source": "./",
+      "description": "Metro Exodus-style field journal pane for Claude Code"
+    }
+  ]
+}

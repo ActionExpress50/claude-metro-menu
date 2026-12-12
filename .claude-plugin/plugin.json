@@ -1,0 +1,7 @@
+{
+  "name": "mod-metro-menu",
+  "version": "0.4.0",
+  "description": "Metro Exodus-style field journal pane: session status, context filter, MGR cost, journal of tool calls, inventory of touched files, radio dosimeter, quests (projects), quick load (recent sessions) and signal trace (your network exit and the Claude API edge)",
+  "author": { "name": "ActionExpress50" },
+  "types": "./types/index.d.ts"
+}
